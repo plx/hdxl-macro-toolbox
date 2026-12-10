@@ -325,7 +325,8 @@ python3 IntegrationFixtures/TypedConstructionConsumer/validate.py --output /tmp/
 ```
 
 The graph guard checks each sensitive target's allowed edges and model/syntax/wrapper imports.
-Its mutation checks prove it rejects prohibited ordinary/reverse dependencies. To check an
+Its mutation checks prove it rejects prohibited ordinary/reverse dependencies, and every import
+spelling (attributes, access levels, import kinds) in each scanned source folder. To check an
 actual transflection-core manifest too, add `--core-manifest /path/to/core-dump-package.json`;
 without it the core mutation checks use a synthetic contract graph and do not claim to inspect
 an external checkout.

@@ -20,13 +20,18 @@ the contract it checks is Important.
   names prefixed `MacroTransflection`. Renames and refactors must keep both detections, for the
   toolbox manifest and the core manifest alike.
 - **Source import scan.**
-  - The `Sources/` scan misses imports written with `@_exported`, `@preconcurrency`, or
-    `fileprivate`.
-  - The `Tests/BridgeTestModels` scan also misses imports with any access-level prefix.
-
-  Changes to these patterns must never reduce coverage. Widening them is welcome. If the scan is
-  extended to `Sources/MacroToolbox`, it must still allow the intended `@_exported` re-exports of
-  Models and Syntax in `Exports.swift`.
+  - `IMPORT_STATEMENT` must keep recognizing every import spelling:
+    - attributes and access levels in any order;
+    - import kinds such as `struct`;
+    - dotted or backticked module paths;
+    - statements that follow `;`.
+  - `SOURCE_IMPORT_RULES` lists the scanned folders. Each folder's allowed set must stay within
+    `ALLOWED` for its target.
+  - `source_self_test` plants every form in `FORBIDDEN_IMPORT_FORMS` in every scanned folder, and
+    checks that `HARMLESS_IMPORT_TEXT` is ignored. Removing a form is Important. A new spelling
+    needs a new form.
+  - Widening the scan to another folder is welcome. If it covers `Sources/MacroToolbox`, it must
+    still allow the intended `@_exported` re-exports of Models and Syntax in `Exports.swift`.
 - **Synthetic core manifest.** Without `--core-manifest`, the core checks use a synthetic graph.
   Output and docs must not claim an external checkout was inspected.
 

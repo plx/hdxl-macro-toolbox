@@ -108,14 +108,18 @@ A change to targets or edges in `Package.swift` must, in the same pull request:
 
 An uninventoried target fails the guard.
 
-### Imports the guard cannot see
+### Imports outside the guard's scan
 
-The guard's source scan only recognizes plain `import` lines, optionally prefixed by `public`,
-`internal`, `package`, or `private`. Check by hand, in `Sources/MacroToolboxModels`,
-`Sources/MacroToolboxSyntax`, `Sources/MacroToolboxMacros`, and `Tests/BridgeTestModels`, for
-imports written with `@_exported`, `@preconcurrency`, `fileprivate`, or (in
-`Tests/BridgeTestModels`) any access-level prefix. A direct SwiftDiagnostics import in the
-Syntax module is the likeliest leak, because the module is transitively available.
+The guard's source scan recognizes every import spelling. It reads only four folders:
+
+- `Sources/MacroToolboxModels`
+- `Sources/MacroToolboxSyntax`
+- `Sources/MacroToolboxMacros`
+- `Tests/BridgeTestModels`
+
+In every other target, check by hand that each import stays within the target's manifest edges.
+A module that is only a transitive dependency still compiles when imported. For example, a
+SwiftDiagnostics import in the Syntax module builds, so only the guard or a reviewer catches it.
 
 ### Toolchain baseline
 

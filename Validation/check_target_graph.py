@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check `swift package dump-package` output; --self-test mutates each forbidden edge."""
-import argparse, copy, json, re, subprocess
+import argparse, copy, json, re, shutil, subprocess, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,17 +54,72 @@ def check(manifest, core=None):
                     errors.append(f'Core derivation edge {target["name"]} -> {dependency_name(dep)}')
     return errors
 
-def check_sources():
+# Every Swift import spelling: any attributes (`@_exported`, `@preconcurrency`, `@testable`,
+# `@_implementationOnly`, `@_spi(Name)`) and access levels in any order, an optional import kind,
+# and a possibly dotted or backticked module path. Only the top-level module name is captured.
+# A statement may start a line or follow `;`. A line inside a block comment or multi-line string
+# that starts with `import` also counts; that errs toward rejecting, never toward missing.
+IMPORT_STATEMENT = re.compile(
+    r'(?:^|;)[ \t]*'
+    r'(?:(?:@\w+(?:\([^)\n]*\))?|public|package|internal|fileprivate|private)[ \t]+)*'
+    r'import[ \t]+'
+    r'(?:(?:typealias|struct|class|enum|protocol|let|var|func)[ \t]+)?'
+    r'`?(\w+)`?',
+    re.M)
+
+# Scanned folders (relative to the package root) and the modules each may import.
+SOURCE_IMPORT_RULES = [
+    ('Sources/MacroToolboxModels', {'ValueTransflection'}, 'Forbidden import'),
+    ('Sources/MacroToolboxSyntax', {'MacroToolboxModels','SwiftSyntax','SwiftParser','SwiftSyntaxBuilder','SwiftBasicFormat'}, 'Forbidden import'),
+    ('Sources/MacroToolboxMacros', {'MacroToolboxModels'}, 'Forbidden import'),
+    ('Tests/BridgeTestModels', {'MacroToolboxModels', 'ValueTransflection'}, 'Forbidden pure fixture import'),
+]
+
+def imported_modules(text):
+    return IMPORT_STATEMENT.findall(text)
+
+def check_sources(root=ROOT):
     errors = []
-    for folder, allowed in [('MacroToolboxModels', {'ValueTransflection'}), ('MacroToolboxSyntax', {'MacroToolboxModels','SwiftSyntax','SwiftParser','SwiftSyntaxBuilder','SwiftBasicFormat'}), ('MacroToolboxMacros', {'MacroToolboxModels'})]:
-        for path in (ROOT/'Sources'/folder).rglob('*.swift'):
-            for module in re.findall(r'^\s*(?:(?:public|internal|package|private)\s+)?import\s+(\w+)',path.read_text(),re.M):
-                if module not in allowed: errors.append(f'Forbidden import {path.relative_to(ROOT)} -> {module}')
-    for path in (ROOT/'Tests'/'BridgeTestModels').rglob('*.swift'):
-        for module in re.findall(r'^\s*import\s+(\w+)', path.read_text(), re.M):
-            if module not in {'MacroToolboxModels', 'ValueTransflection'}:
-                errors.append(f'Forbidden pure fixture import {path.relative_to(ROOT)} -> {module}')
+    for folder, allowed, label in SOURCE_IMPORT_RULES:
+        for path in sorted((root/folder).rglob('*.swift')):
+            for module in imported_modules(path.read_text()):
+                if module not in allowed: errors.append(f'{label} {path.relative_to(root)} -> {module}')
     return errors
+
+# Each spelling must be reported. `{m}` is a module the scanned folder must not import.
+FORBIDDEN_IMPORT_FORMS = [
+    'import {m}', '  import {m}', 'public import {m}', 'package import {m}', 'internal import {m}',
+    'fileprivate import {m}', 'private import {m}', '@_exported import {m}',
+    '@preconcurrency import {m}', '@_implementationOnly import {m}', '@testable import {m}',
+    '@_spi(Probe) import {m}', '@preconcurrency public import {m}', '@_exported\nimport {m}',
+    'import struct {m}.Probe', 'import {m}.Probe', 'import `{m}`', 'import Swift; import {m}',
+    '#if canImport({m})\nimport {m}\n#endif',
+]
+# Comments and identifiers that merely contain `import` must not be reported.
+HARMLESS_IMPORT_TEXT = ['// import {m}', '/// @_exported import {m}', 'let importer = "{m}"']
+
+def source_self_test():
+    cases = []
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch)
+        for folder, _, _ in SOURCE_IMPORT_RULES:
+            shutil.copytree(ROOT/folder, root/folder)
+        assert check_sources(root) == check_sources(), 'Copied sources must scan like the originals'
+        baseline = set(check_sources(root))
+        for folder, allowed, _ in SOURCE_IMPORT_RULES:
+            forbidden = 'SwiftDiagnostics' if 'SwiftSyntax' in allowed else 'SwiftSyntax'
+            probe = root/folder/'ZZImportProbe.swift'
+            for form in FORBIDDEN_IMPORT_FORMS:
+                probe.write_text(form.format(m=forbidden) + '\n')
+                new = set(check_sources(root)) - baseline
+                assert any(error.endswith(f'-> {forbidden}') for error in new), f'Guard missed {folder}: {form!r}'
+                cases.append(f'{folder} source: {form!r}')
+            for text in HARMLESS_IMPORT_TEXT:
+                probe.write_text(text.format(m=forbidden) + '\n')
+                assert set(check_sources(root)) == baseline, f'Guard misread {folder}: {text!r}'
+                cases.append(f'{folder} source ignores: {text!r}')
+            probe.unlink()
+    return cases
 
 def self_test(manifest, core):
     cases = []
@@ -104,6 +159,7 @@ def self_test(manifest, core):
     mutated=copy.deepcopy(core)
     mutated['targets'].append({'name':'ReverseEdgeProbeTests','type':'test','dependencies':[{'byName':['MacroTransflectionMacros',None]}]})
     assert check(manifest,mutated);cases.append('Core test-only target -> MacroTransflectionMacros')
+    cases.extend(source_self_test())
     return cases
 
 def main():

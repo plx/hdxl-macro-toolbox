@@ -10,8 +10,10 @@ lands in SwiftPM's unhandled-files bucket. Avoiding that needs `exclude:` entrie
 
 ## All targets
 
-- An import must match the target's allowed edges in `Validation/check_target_graph.py`. The
-  guard misses `@_exported`, `@preconcurrency`, and `fileprivate` imports, so check those by hand.
+- Imports must stay within the target's allowed edges in `Validation/check_target_graph.py`. The
+  guard scans imports only in Models, Syntax, and the declaration wrapper. In the other targets,
+  check imports by hand: a module that is only a transitive dependency still compiles when
+  imported.
 - Code reachable from user source in a compiler plugin must not crash. That means no new force
   unwraps, `fatalError`, `precondition`, or out-of-bounds indexing on paths that macro input
   controls. A plugin crash replaces a precise diagnostic with a plugin failure.
@@ -206,7 +208,8 @@ This covers `autoFormattedForHDXLProject` and `formattedPreservingSyntaxKind`.
 - `providingMacros` registers exactly the published macros. Inlining implementations stay
   unregistered.
 - Hygiene:
-  - Every local name an expansion introduces comes from `makeUniqueName`.
+  - Every local name an expansion introduces comes from `makeUniqueName`, including the
+    gathering expansion's results array.
   - Each caller expression is evaluated exactly once, in source order, and bound before use.
   - Flag fixed generated identifiers that a caller expression could reference or shadow.
 - Gathering semantics:
@@ -223,6 +226,7 @@ This covers `autoFormattedForHDXLProject` and `formattedPreservingSyntaxKind`.
 
 - The client is the gate's smoke run (`swift run MacroToolboxMacrosClient`). It stays an
   ordinary client of `MacroToolboxMacros` (plus Models at most) and keeps exercising the
-  published macros. It never imports syntax or toolbox host modules.
+  published macros. It never imports syntax or toolbox host modules. Keep its hygiene
+  regression, in which caller expressions name `result` in all four gathering variants.
 - Test support holds only shared Swift Testing tags and helpers, with no dependencies. It must
   never gain product code.
