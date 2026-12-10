@@ -37,8 +37,9 @@ toolbox product the way an outside author would use it. They are built only by t
 - Every exit status is checked.
   - A missing toolchain, SDK, plugin, or module is a failure, never an accepted expected failure.
   - A non-macOS host fails; it is never skipped as a success.
-- An expected-failure probe asserts the specific diagnostic text and location, so an unrelated
-  failure cannot satisfy it.
+- An expected-failure probe asserts the specific diagnostic text, so an unrelated failure cannot
+  satisfy it. PublicMacroConsumer also pins each probe's line and its count of primary errors.
+  Keep whatever a probe already pins.
 - Closure and link claims come from real build artifacts: the SwiftPM PIF graph,
   `*.LinkFileList`, `otool -L`, and `-scan-dependencies`. Host-tool edges are kept separate from
   ordinary closures. SwiftSyntax being resolved or built for a plugin is not runtime leakage.

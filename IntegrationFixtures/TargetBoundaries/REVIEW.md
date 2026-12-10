@@ -9,13 +9,14 @@ checks add to `IntegrationFixtures/REVIEW.md`.
   directory, before any host product. Its object-file scan assumes only model objects exist at
   that point. Flag any step moved before it.
 - **Isolated model import.** The isolated compile copies only the `MacroToolboxModels` and
-  `ValueTransflection` swiftmodules into a fresh module cache. The dependency scan must not
-  mention SwiftSyntax, SwiftDiagnostics, `MacroToolboxSyntax`, `ExpansionTimeTransflection`, or
-  `MacroToolboxTransflection`, and it must include `ValueTransflection`.
+  `ValueTransflection` swiftmodules into a separate include directory, and compiles with a fresh
+  module cache. The dependency scan must not mention SwiftSyntax, SwiftDiagnostics,
+  `MacroToolboxSyntax`, `ExpansionTimeTransflection`, or `MacroToolboxTransflection`, and it must
+  include `ValueTransflection`.
 - **Expected closures.** The expected closures encode `Validation/TargetInventory.md`:
   - The Models ordinary closure is exactly Models plus `ValueTransflection`.
-  - The `MacroToolboxMacros` ordinary closure is exactly the wrapper, with the plugin as a host
-    tool.
+  - The `MacroToolboxMacros` ordinary closure is exactly the wrapper. Its host tools are recorded
+    but not asserted; the guard's `ALLOWED` check covers the plugin edge.
   - The Syntax closure includes SwiftDiagnostics, the documented transitive edge. It excludes
     `MacroToolbox`, SwiftSyntaxMacros, SwiftCompilerPlugin, and the bridge.
   - The bridge closure includes the host products, but never derivation targets or

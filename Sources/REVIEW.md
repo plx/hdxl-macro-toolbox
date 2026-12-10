@@ -10,10 +10,11 @@ lands in SwiftPM's unhandled-files bucket. Avoiding that needs `exclude:` entrie
 
 ## All targets
 
-- Imports must stay within the target's allowed edges in `Validation/check_target_graph.py`. The
-  guard scans imports only in Models, Syntax, and the declaration wrapper. In the other targets,
-  check imports by hand: a module that is only a transitive dependency still compiles when
-  imported.
+- The guard holds the imports in Models, Syntax, and the declaration wrapper to an exact list.
+  In the other targets, transitive and toolchain imports are normal. Flag a new import there only
+  when it crosses a layer: a lower target importing a higher toolbox module or the bridge, ordinary
+  code importing a host-only module, or anything importing the derivation package. The root
+  `REVIEW.md` has examples.
 - Code reachable from user source in a compiler plugin must not crash. That means no new force
   unwraps, `fatalError`, `precondition`, or out-of-bounds indexing on paths that macro input
   controls. A plugin crash replaces a precise diagnostic with a plugin failure.
@@ -148,8 +149,11 @@ This covers `autoFormattedForHDXLProject` and `formattedPreservingSyntaxKind`.
   - Flag any path that both emits and throws, or that swallows an error without emitting it.
 - `record*` helpers emit and continue, so don't make them throw.
 - A thrown `DiagnosticsError` must contain at least one error-severity diagnostic. Throwing only
-  warnings or notes makes Swift add a synthetic "missing error". Those failures go through the
-  terminal helper with a fallback.
+  warnings or notes makes Swift add a synthetic "missing error".
+  - Code that adopts the bridge routes these failures through
+    `TransflectionMacroBridge.withDiagnostics` with a fallback.
+  - Code in this module or the plugin cannot depend on the bridge. It emits with `record*` and
+    returns a valid fallback instead.
 - User-facing messages must not contain implementation function, file, or line. Those default
   arguments are for debug context. Check that interpolated errors use the explanation-only
   `description`.
@@ -167,7 +171,8 @@ This covers `autoFormattedForHDXLProject` and `formattedPreservingSyntaxKind`.
 
 ## `MacroToolboxTransflection/`: optional host bridge
 
-- Nothing else in this package imports it, plugin included.
+- No library, wrapper, or plugin target in this package imports it. Only
+  `Tests/TransflectionBridgeTests` does.
 - `decode`, `decodeArgument`, and `decodeValueArgument` never emit, cache, evaluate caller
   code, infer initializers, or retry. `decodeAsymmetrically` is an explicit caller choice and
   never a fallback.
@@ -175,8 +180,8 @@ This covers `autoFormattedForHDXLProject` and `formattedPreservingSyntaxKind`.
   `hdxl-macro-transflection` core. Flag reimplementing any of them here.
   - `pathDescription` only presents paths. It must switch exhaustively over every
     `TransflectionPathComponent` case, with no `default:`.
-- Contextualizing an error leaves deferred errors and `DiagnosticsError` intact. It wraps only
-  raw core failures, together with their original source sidecar.
+- Contextualizing an error leaves deferred errors and `DiagnosticsError` intact. Any other error
+  is wrapped in `TransflectionDecodingFailure`, together with the original source sidecar.
 - `diagnostic(for:details:)` anchors on the original offending node. When no exact source child
   exists, it uses the enclosing node plus an explanatory note. It never reparses normalized
   source to invent a location. Fix-its come only from caller-supplied details.
@@ -219,8 +224,9 @@ This covers `autoFormattedForHDXLProject` and `formattedPreservingSyntaxKind`.
   - Throwing variants mark the calls and the overall expression with `try`. Non-throwing
     variants never introduce `try`.
   - Flattening variants use `append(contentsOf:)`.
-- Malformed invocations are reported through the toolbox requirement helpers, attached to the
-  offending argument.
+- Malformed invocations are reported through the toolbox requirement helpers. They defer, and
+  attach to the macro invocation (`syntaxNodeForAttribution`). Flag a new check that emits
+  directly or crashes instead.
 
 ## `MacroToolboxMacrosClient/` and `MacroToolboxTestSupport/`
 

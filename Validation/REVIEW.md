@@ -6,8 +6,10 @@ the contract it checks is Important.
 
 ## `check_target_graph.py`
 
-- **`ALLOWED` is the inventory in executable form.** It must match "Allowed dependency
-  direction" in `TargetInventory.md`.
+- **`ALLOWED` is the inventory in executable form.** It must stay consistent with "Allowed
+  dependency direction" in `TargetInventory.md`.
+  - That section summarizes the product targets. Test and support targets appear only in
+    `ALLOWED`, and the client's optional Models edge mirrors the wrapper's. Neither is a finding.
   - Adding an edge needs the matching inventory update, plus a reason in the pull request.
   - Removing an edge needs the same inventory update.
   - Loosening `ALLOWED` just to make the guard pass is Important.
@@ -16,15 +18,22 @@ the contract it checks is Important.
 - **Mutation self-tests.** Every prohibited boundary category keeps at least one mutation case.
   A new sensitive target, or a new forbidden destination, needs new cases. Deleting a case is
   Important unless the boundary itself was intentionally removed and documented.
-- **Derivation detection** matches the package URL `hdxl-macro-transflection-macros` and target
-  names prefixed `MacroTransflection`. Renames and refactors must keep both detections, for the
-  toolbox manifest and the core manifest alike.
+- **Derivation detection.** Both manifests are checked for the package URL
+  `hdxl-macro-transflection-macros`. In the toolbox manifest, a target edge to a derivation
+  target fails `ALLOWED`. In the core manifest, any edge to a target prefixed
+  `MacroTransflection`, or to toolbox, is rejected. Renames and refactors must keep all of these
+  checks.
 - **Source import scan.**
-  - `IMPORT_STATEMENT` must keep recognizing every import spelling:
-    - attributes and access levels in any order;
-    - import kinds such as `struct`;
-    - dotted or backticked module paths;
-    - statements that follow `;`.
+  - Imports are matched in two passes, and the results are combined.
+    - `CODE_IMPORT_STATEMENT` runs on `code_only(text)`, where comments and string-literal
+      contents are blanked out. It finds imports split across lines or around comments, and
+      statements that follow `;`.
+    - `RAW_IMPORT_LINE` runs on the raw text, at line starts only. It is the floor that a lexing
+      mistake cannot lower.
+
+    Both accept attributes and access levels in any order and with or without spaces, import
+    kinds, and dotted or backticked module paths. Keep both passes. A change to the lexer must
+    keep line breaks, so line-start matching still works.
   - `SOURCE_IMPORT_RULES` lists the scanned folders. Each folder's allowed set must stay within
     `ALLOWED` for its target.
   - `source_self_test` plants every form in `FORBIDDEN_IMPORT_FORMS` in every scanned folder, and

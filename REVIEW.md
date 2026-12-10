@@ -16,6 +16,10 @@ Subdirectories carry additional `REVIEW.md` files for their components:
 Code Review does not read a `REVIEW.md` placed under a directory named `Tests`, so the test rules
 are in this file.
 
+Code Review reads the subdirectory files only while the default branch (`main`) is protected.
+Until then, only this file and its `AGENTS.md` include apply automatically. A reviewer that reads
+the repository directly should also apply the subdirectory file covering each changed path.
+
 ## What Important means here
 
 Reserve Important for findings that would break a consumer, the dependency contract, or a
@@ -37,8 +41,8 @@ validation gate:
 - Documentation that claims evidence that was not produced (see "Evidence boundaries").
 - Swift compile errors, Swift 6 strict-concurrency errors, and failing tests. No CI runs
   automatically on pull requests (the only workflow is a manual `workflow_dispatch` on a
-  self-hosted macOS runner), so nothing catches these before review. Report them when you
-  can show them from the code.
+  macOS runner chosen at dispatch), so nothing catches these before review. Report them when
+  you can show them from the code.
 
 Naming, doc-comment wording, refactoring suggestions, and local style are Nit at most.
 
@@ -110,16 +114,27 @@ An uninventoried target fails the guard.
 
 ### Imports outside the guard's scan
 
-The guard's source scan recognizes every import spelling. It reads only four folders:
+The guard's source scan holds four folders to an exact list of imported modules:
 
 - `Sources/MacroToolboxModels`
 - `Sources/MacroToolboxSyntax`
 - `Sources/MacroToolboxMacros`
 - `Tests/BridgeTestModels`
 
-In every other target, check by hand that each import stays within the target's manifest edges.
-A module that is only a transitive dependency still compiles when imported. For example, a
-SwiftDiagnostics import in the Syntax module builds, so only the guard or a reviewer catches it.
+The scan matches attributed, access-level, kind-qualified, and backticked imports, including
+imports split across lines or around comments. Its self-test plants each spelling it knows. A
+new spelling the scan does not match is Important, because the module can still compile: an
+import of a module that is only a transitive dependency builds. For example, a SwiftDiagnostics
+import in the Syntax module builds, and only the guard or a reviewer catches it.
+
+In other targets, transitive imports are normal. For example, `MacroToolbox` imports
+SwiftBasicFormat, and `MacroToolboxTests` imports SwiftSyntax modules. Toolchain modules such as
+Swift, Foundation, and Testing never appear as manifest edges. Flag a new import there only when
+it crosses a layer:
+
+- a lower target importing a higher toolbox module or the bridge;
+- ordinary (non-plugin) code importing a host-only module;
+- anything importing the derivation package.
 
 ### Toolchain baseline
 
@@ -140,8 +155,9 @@ The `hdxl-macro-transflection` revision must be identical in:
 - the root `Package.swift`;
 - `IntegrationFixtures/TargetBoundaries/Package.swift` and
   `IntegrationFixtures/PublicMacroConsumer/Package.swift`;
-- the corresponding `Package.resolved` files;
-- the context lines of `ReleasePreparation/*.patch`.
+- the root `Package.resolved` and all three fixtures' `Package.resolved` files.
+  `TypedConstructionConsumer` pins the core only transitively, through toolbox.
+- the removed (`-`) lines of `ReleasePreparation/*.patch`.
 
 A partial bump is Important.
 
@@ -185,11 +201,16 @@ such as "CI passes", "tested on iOS", or "0.3.0 released", or that drop a "pendi
 - `HDXL_READ_TOKEN` reaches Git only through the process-local `GIT_CONFIG_*` credential
   helper. It must never be interpolated into a URL, echoed, written to persistent Git
   configuration, or passed as a command-line argument.
-- The job runs exactly `python3 Validation/validate_public_consumers.py`. Evidence upload keeps
-  excluding build directories, caches, and `.git`.
+- The job runs on the runner labels chosen at dispatch. Apart from the optional credential
+  setup, its only command is `python3 Validation/validate_public_consumers.py --output ...`.
+  Evidence upload keeps excluding build directories, caches, and `.git`.
 
 ## Project rules
 
-The agent guide below is binding for reviews. Treat a change that violates it as Important.
+The agent guide below is included as project context. Its contract rules are binding:
+dependency direction, the syntax-free value layer, fixtures staying downstream with handwritten
+witnesses, and the toolchain baseline. Judge their severity by "What Important means here". Its
+validation commands describe how to verify a change. A diff cannot violate them, so they are not
+findings on their own.
 
 @AGENTS.md

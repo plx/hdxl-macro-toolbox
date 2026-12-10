@@ -9,8 +9,9 @@
 - Prepare the proposed 0.3.0 dependency patch, migration notes and manual Swift 6.4 workflow.
 - Name the gathering macros' results array with `makeUniqueName` instead of a fixed `result`
   local; the smoke client now checks caller expressions that name `result` in all four macros.
-- Make the target graph guard recognize every Swift import spelling in its scanned folders, with
-  a mutation case per spelling and folder.
+- Make the target graph guard's import scan recognize attributed, access-level, kind-qualified and
+  backticked imports, including imports split across lines or around comments, with a mutation
+  case per spelling and scanned folder.
 - Add `REVIEW.md` review instructions at the root and for `Sources/`, `Validation/`,
   `ReleasePreparation/` and the integration fixtures.
 
