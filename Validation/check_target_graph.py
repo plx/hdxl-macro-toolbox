@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check `swift package dump-package` output; --self-test mutates each forbidden edge."""
-import argparse, copy, json, re, subprocess
+import argparse, copy, json, re, shutil, subprocess, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -54,17 +54,152 @@ def check(manifest, core=None):
                     errors.append(f'Core derivation edge {target["name"]} -> {dependency_name(dep)}')
     return errors
 
-def check_sources():
+# Import statements are matched in two passes, and the module names are combined:
+# - In the source with comments and string-literal contents blanked out (`code_only`), so that
+#   imports split across lines or around comments are found. Statements start a line or follow `;`.
+# - In the raw source, at line starts only, so that a mistake by the small lexer below can never
+#   hide a plain import. A line inside a block comment or multi-line string literal that starts
+#   with `import` is therefore reported too: the scan errs toward rejecting.
+# Attributes (`@_exported`, `@preconcurrency`, `@_spi(Name)`, ...) and access levels may appear in
+# any order, with or without spaces; any whitespace, newlines included, may separate the tokens.
+# An optional import kind and a dotted or backticked module path follow. Only the top-level module
+# name is captured.
+_IMPORT_TAIL = (
+    r'(?:(?:@\w+(?:\s*\([^)]*\))?|\b(?:public|package|internal|fileprivate|private)\b)\s*)*'
+    r'\bimport\b\s*'
+    r'(?:\b(?:typealias|struct|class|enum|protocol|let|var|func)\b\s*)?'
+    r'`?(\w+)'
+)
+CODE_IMPORT_STATEMENT = re.compile(r'(?:^|;)\s*' + _IMPORT_TAIL, re.M)
+RAW_IMPORT_LINE = re.compile(r'^[ \t]*' + _IMPORT_TAIL, re.M)
+
+_LEXICAL = re.compile(r'//|/\*|#*"')
+_STRING_OPEN = re.compile(r'(#*)("""|")')
+
+def _skip_block_comment(text, i):
+    """Return the index after the (possibly nested) block comment that starts at i."""
+    depth, n = 0, len(text)
+    while i < n:
+        if text.startswith('/*', i): depth += 1; i += 2
+        elif text.startswith('*/', i):
+            depth -= 1; i += 2
+            if depth == 0: return i
+        else: i += 1
+    return n
+
+def _skip_string(text, i):
+    """Return the index after the plain, multi-line or raw string literal that starts at i."""
+    opening = _STRING_OPEN.match(text, i)
+    pounds, quote = opening.group(1), opening.group(2)
+    close, escape, i, n = quote + pounds, '\\' + pounds, opening.end(), len(text)
+    while i < n:
+        if text.startswith(close, i): return i + len(close)
+        if text.startswith(escape, i):
+            i += len(escape)
+            i = _skip_interpolation(text, i + 1) if text.startswith('(', i) else i + 1
+        elif quote == '"' and text[i] == '\n': return i
+        else: i += 1
+    return n
+
+def _skip_interpolation(text, i):
+    """Return the index after the `)` that closes an interpolation whose body starts at i."""
+    depth, n = 0, len(text)
+    while i < n:
+        if text.startswith('//', i):
+            end = text.find('\n', i); i = n if end < 0 else end
+        elif text.startswith('/*', i): i = _skip_block_comment(text, i)
+        elif _STRING_OPEN.match(text, i): i = _skip_string(text, i)
+        elif text[i] == '(': depth += 1; i += 1
+        elif text[i] == ')':
+            if depth == 0: return i + 1
+            depth -= 1; i += 1
+        else: i += 1
+    return n
+
+def code_only(text):
+    """The source with comments and string-literal contents blanked out; line breaks are kept."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        found = _LEXICAL.search(text, i)
+        if not found:
+            out.append(text[i:]); break
+        start = found.start()
+        out.append(text[i:start])
+        if found.group() == '//':
+            end = text.find('\n', start); end = n if end < 0 else end
+            out.append(' ')
+        elif found.group() == '/*':
+            end = _skip_block_comment(text, start)
+            out.append(' ' + '\n' * text.count('\n', start, end))
+        else:
+            end = _skip_string(text, start)
+            out.append('""' + '\n' * text.count('\n', start, end))
+        i = end
+    return ''.join(out)
+
+# Scanned folders (relative to the package root) and the modules each may import.
+SOURCE_IMPORT_RULES = [
+    ('Sources/MacroToolboxModels', {'ValueTransflection'}, 'Forbidden import'),
+    ('Sources/MacroToolboxSyntax', {'MacroToolboxModels','SwiftSyntax','SwiftParser','SwiftSyntaxBuilder','SwiftBasicFormat'}, 'Forbidden import'),
+    ('Sources/MacroToolboxMacros', {'MacroToolboxModels'}, 'Forbidden import'),
+    ('Tests/BridgeTestModels', {'MacroToolboxModels', 'ValueTransflection'}, 'Forbidden pure fixture import'),
+]
+
+def imported_modules(text):
+    found = RAW_IMPORT_LINE.findall(text) + CODE_IMPORT_STATEMENT.findall(code_only(text))
+    return list(dict.fromkeys(found))
+
+def check_sources(root=ROOT):
     errors = []
-    for folder, allowed in [('MacroToolboxModels', {'ValueTransflection'}), ('MacroToolboxSyntax', {'MacroToolboxModels','SwiftSyntax','SwiftParser','SwiftSyntaxBuilder','SwiftBasicFormat'}), ('MacroToolboxMacros', {'MacroToolboxModels'})]:
-        for path in (ROOT/'Sources'/folder).rglob('*.swift'):
-            for module in re.findall(r'^\s*(?:(?:public|internal|package|private)\s+)?import\s+(\w+)',path.read_text(),re.M):
-                if module not in allowed: errors.append(f'Forbidden import {path.relative_to(ROOT)} -> {module}')
-    for path in (ROOT/'Tests'/'BridgeTestModels').rglob('*.swift'):
-        for module in re.findall(r'^\s*import\s+(\w+)', path.read_text(), re.M):
-            if module not in {'MacroToolboxModels', 'ValueTransflection'}:
-                errors.append(f'Forbidden pure fixture import {path.relative_to(ROOT)} -> {module}')
+    for folder, allowed, label in SOURCE_IMPORT_RULES:
+        for path in sorted((root/folder).rglob('*.swift')):
+            for module in imported_modules(path.read_text()):
+                if module not in allowed: errors.append(f'{label} {path.relative_to(root)} -> {module}')
     return errors
+
+# Each spelling must be reported. `{m}` is a module the scanned folder must not import.
+FORBIDDEN_IMPORT_FORMS = [
+    'import {m}', '  import {m}', 'public import {m}', 'package import {m}', 'internal import {m}',
+    'fileprivate import {m}', 'private import {m}', '@_exported import {m}',
+    '@preconcurrency import {m}', '@_implementationOnly import {m}', '@testable import {m}',
+    '@_spi(Probe) import {m}', '@preconcurrency public import {m}', '@_exported\nimport {m}',
+    'import struct {m}.Probe', 'import {m}.Probe', 'import `{m}`', 'import Swift; import {m}',
+    '#if canImport({m})\nimport {m}\n#endif',
+    'import\n{m}', '@_exported import\n  {m}', 'import struct\n{m}.Probe', 'import`{m}`',
+    '@preconcurrency import`{m}`', '@_spi(Probe)@preconcurrency import {m}',
+    '@_spi(\nProbe\n) import {m}', 'import /* c */ {m}', '/* c */ import {m}',
+    '/* a /* nested */ b */ import {m}', '@preconcurrency /* c */ import {m}',
+    'let s = "a \\(f("b"))"; import {m}', 'let r = #"q"#; import {m}',
+]
+# Comments, string literals and identifiers that merely contain `import` must not be reported.
+HARMLESS_IMPORT_TEXT = [
+    '// import {m}', '/// @_exported import {m}', 'let importer = "{m}"', '// a; import {m}',
+    '/* import {m} */', '/* a /* b */ import {m} */', 'let s = "import {m}"',
+    'let s = "x; import {m}"',
+]
+
+def source_self_test():
+    cases = []
+    with tempfile.TemporaryDirectory() as scratch:
+        root = Path(scratch)
+        for folder, _, _ in SOURCE_IMPORT_RULES:
+            shutil.copytree(ROOT/folder, root/folder)
+        assert check_sources(root) == check_sources(), 'Copied sources must scan like the originals'
+        baseline = set(check_sources(root))
+        for folder, allowed, _ in SOURCE_IMPORT_RULES:
+            forbidden = 'SwiftDiagnostics' if 'SwiftSyntax' in allowed else 'SwiftSyntax'
+            probe = root/folder/'ZZImportProbe.swift'
+            for form in FORBIDDEN_IMPORT_FORMS:
+                probe.write_text(form.format(m=forbidden) + '\n')
+                new = set(check_sources(root)) - baseline
+                assert any(error.endswith(f'-> {forbidden}') for error in new), f'Guard missed {folder}: {form!r}'
+                cases.append(f'{folder} source: {form!r}')
+            for text in HARMLESS_IMPORT_TEXT:
+                probe.write_text(text.format(m=forbidden) + '\n')
+                assert set(check_sources(root)) == baseline, f'Guard misread {folder}: {text!r}'
+                cases.append(f'{folder} source ignores: {text!r}')
+            probe.unlink()
+    return cases
 
 def self_test(manifest, core):
     cases = []
@@ -104,6 +239,7 @@ def self_test(manifest, core):
     mutated=copy.deepcopy(core)
     mutated['targets'].append({'name':'ReverseEdgeProbeTests','type':'test','dependencies':[{'byName':['MacroTransflectionMacros',None]}]})
     assert check(manifest,mutated);cases.append('Core test-only target -> MacroTransflectionMacros')
+    cases.extend(source_self_test())
     return cases
 
 def main():

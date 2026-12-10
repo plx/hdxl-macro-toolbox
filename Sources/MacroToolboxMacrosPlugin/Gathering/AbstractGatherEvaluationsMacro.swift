@@ -212,16 +212,22 @@ extension AbstractGatherEvaluationsMacro {
       ""
     }
     
+    // Like the captures, the results array gets a unique name, so no caller expression can
+    // reference or shadow it, however the generated statements are later arranged.
+    let resultName = context
+      .expansionContext
+      .makeUniqueName("result")
+
     let functionValueGatheringsRaw: [String] = switch configuration.isFlatteningFunctionOutputs {
     case true:
       parameters.functionCaptures
         .map { uniqueName, _ in
-          "result.append(contentsOf: \(throwingSnippet)\(uniqueName)(\(parameters.functionArgumentsRaw)))"
+          "\(resultName).append(contentsOf: \(throwingSnippet)\(uniqueName)(\(parameters.functionArgumentsRaw)))"
         }
     case false:
       parameters.functionCaptures
         .map { uniqueName, _ in
-          "result.append(\(throwingSnippet)\(uniqueName)(\(parameters.functionArgumentsRaw)))"
+          "\(resultName).append(\(throwingSnippet)\(uniqueName)(\(parameters.functionArgumentsRaw)))"
         }
     }
     
@@ -235,12 +241,12 @@ extension AbstractGatherEvaluationsMacro {
       \(raw: parameters.functionCaptureRaws.joined(separator: "\n"))
       
       // establish the results array
-      var result: [\(raw: parameters.gatheredElementType)] = []
-      result.reserveCapacity(\(raw: parameters.functionCount))
+      var \(resultName): [\(raw: parameters.gatheredElementType)] = []
+      \(resultName).reserveCapacity(\(raw: parameters.functionCount))
       
       // one-by-one evaluate-and-append our results:
       \(raw: functionValueGatheringsRaw.joined(separator: "\n"))
-      return result
+      return \(resultName)
     }()
     """
 
