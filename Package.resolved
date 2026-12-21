@@ -1,12 +1,13 @@
 {
-  "originHash" : "7506fef4d448f3700dde87462c499bb0c3904e997f0aa022fcc3362a7f8da5fc",
+  "originHash" : "9b7eb280a56afd4da6d5ead12a420bad94309d8bbf895b31c7104255cd0e00c9",
   "pins" : [
     {
       "identity" : "hdxl-macro-transflection",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/plx/hdxl-macro-transflection.git",
       "state" : {
-        "revision" : "e28d2bb2fb8e957d8c5b4ac36a10d4d8c406e16e"
+        "revision" : "9582852a389d6477760fafb087b374382c97f6eb",
+        "version" : "0.3.0"
       }
     },
     {
